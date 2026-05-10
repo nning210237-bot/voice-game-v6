@@ -1,0 +1,820 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>搶救聲命大作戰 v121</title>
+
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/vue@2.6.14/dist/vue.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;900&display=swap" rel="stylesheet">
+
+<style>
+:root{
+  --blue:#a3b1c6;
+  --red:#e0a9a5;
+  --green:#b2c2a3;
+  --yellow:#e6d5b8;
+  --dark:#3a3e44;
+  --bg:#f5f3f0;
+}
+*{box-sizing:border-box}
+body{
+  margin:0;
+  font-family:'Noto Sans TC',sans-serif;
+  background:var(--bg);
+  color:#333;
+  height:100vh;
+  overflow:hidden;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+}
+.mario-border{
+  border:4px solid #333;
+  box-shadow:6px 6px 0 #333;
+  border-radius:24px;
+}
+.mario-btn{
+  border:3px solid #333;
+  box-shadow:3px 3px 0 #333;
+  border-radius:16px;
+  font-weight:900;
+  cursor:pointer;
+  transition:.12s;
+  background:white;
+  color:#333;
+}
+.mario-btn:active:not(:disabled){
+  transform:translate(2px,2px);
+  box-shadow:0 0 0 #333;
+}
+.mario-btn:disabled{
+  opacity:.45;
+  cursor:not-allowed;
+  box-shadow:none;
+}
+.bg-blue{background:var(--blue)!important}
+.bg-red{background:var(--red)!important}
+.bg-green{background:var(--green)!important}
+.bg-yellow{background:var(--yellow)!important}
+.bg-dark{background:var(--dark)!important;color:white!important}
+.hp-bg{
+  height:18px;
+  background:#ddd;
+  border:3px solid #333;
+  border-radius:20px;
+  overflow:hidden;
+}
+.hp-fill{
+  height:100%;
+  transition:.5s;
+}
+@keyframes pop{
+  from{transform:scale(.9);opacity:0}
+  to{transform:scale(1);opacity:1}
+}
+.pop{animation:pop .25s ease-out}
+.scroll::-webkit-scrollbar{width:6px}
+.scroll::-webkit-scrollbar-thumb{background:#333;border-radius:8px}
+</style>
+</head>
+
+<body>
+<div id="app" class="w-[95vw] h-[95vh] max-w-[1300px] bg-white mario-border overflow-hidden flex flex-col">
+
+  <!-- 身分選擇 -->
+  <div v-if="phase==='setup' && !roleChosen" class="fixed inset-0 bg-white z-[999] flex flex-col items-center justify-center p-8">
+    <h1 class="text-5xl font-black mb-10">請選擇您的身分</h1>
+    <div class="grid gap-4 w-full max-w-md">
+      <button v-for="(name,idx) in defaultNames" class="mario-btn py-6 text-2xl hover:bg-blue"
+        @click="chooseRole(idx)">
+        {{name}}
+      </button>
+      <button class="mario-btn py-4 text-lg bg-gray-100" @click="chooseRole('admin')">
+        管理員模式
+      </button>
+    </div>
+  </div>
+
+  <!-- Header -->
+  <header v-if="phase==='game'" class="bg-gray-100 border-b-4 border-[#333] p-3 flex items-center gap-3">
+    <div class="bg-white mario-border px-4 py-2">
+      <div class="text-xs font-black text-gray-400">總時間</div>
+      <div class="text-2xl font-black text-red-500">{{formatTime(gameTimer)}}</div>
+    </div>
+
+    <div v-for="(t,idx) in teams" class="flex-1 bg-white border-4 border-[#333] rounded-2xl p-2"
+      :class="{'ring-4 ring-yellow-400 scale-105':idx===currentTeam}">
+      <div class="flex justify-between text-sm font-black mb-1">
+        <span>{{t.name}} <span v-if="t.isAI">🤖</span></span>
+        <span>{{t.hp}} / {{t.maxHp}} ml</span>
+      </div>
+      <div class="hp-bg">
+        <div class="hp-fill" :style="{width:(t.hp/t.maxHp*100)+'%',background:getTeamColor(idx)}"></div>
+      </div>
+    </div>
+
+    <button class="mario-btn bg-red text-white px-5 py-3" @click="finishGame">
+      結束進入後測
+    </button>
+  </header>
+
+  <!-- 主區域 -->
+  <main class="flex-1 overflow-hidden relative">
+
+    <!-- Setup -->
+    <div v-if="phase==='setup' && roleChosen" class="w-full h-full flex flex-col items-center justify-center gap-8">
+      <h1 class="text-6xl font-black italic">搶救聲命大作戰</h1>
+      <p class="text-xl font-black text-gray-500">核心課程－成人嗓音評估與治療</p>
+      <div class="bg-white mario-border p-10 text-center">
+        <p class="text-xl font-black mb-6">選擇真人隊伍數量</p>
+        <div class="flex gap-5 justify-center">
+          <button v-for="n in 3" class="mario-btn bg-blue px-8 py-5 text-3xl" @click="initGame(n)">
+            {{n}}
+          </button>
+        </div>
+        <p class="mt-6 text-sm font-bold text-gray-400">
+          起始血量 10 ml｜目標 60 ml｜低於 0 淘汰
+        </p>
+      </div>
+    </div>
+
+    <!-- 前後測 -->
+    <div v-if="phase==='pretest' || phase==='posttest'" class="w-full h-full flex flex-col items-center justify-center p-8">
+      <div class="absolute bottom-0 right-0 bg-dark text-red-400 px-8 py-4 text-3xl font-black rounded-tl-3xl">
+        {{formatTime(testTimer)}}
+      </div>
+
+      <h2 class="text-4xl font-black mb-8">
+        {{phase==='pretest'?'嗓音障礙學 前測':'嗓音障礙學 後測'}}
+      </h2>
+
+      <div v-if="testFinished" class="mario-border p-10 max-w-md w-full text-center pop">
+        <h3 class="text-4xl font-black text-blue-600 mb-6">測驗完成</h3>
+        <p class="text-xl font-bold mb-4">得分</p>
+        <p class="text-7xl font-black mb-8">{{phase==='pretest'?preScore:postScore}}</p>
+        <button class="mario-btn bg-dark text-white px-10 py-5 text-2xl w-full" @click="confirmTest">
+          {{phase==='pretest'?'進入遊戲':'查看成果'}}
+        </button>
+      </div>
+
+      <div v-else class="mario-border p-10 max-w-2xl w-full pop">
+        <div class="text-sm font-black text-gray-400 mb-4">
+          第 {{currentIdx+1}} / {{testPool.length}} 題
+        </div>
+        <h3 class="text-2xl font-black mb-8 leading-relaxed">{{currentQ.question}}</h3>
+        <div class="grid gap-4">
+          <button v-for="(opt,key) in currentQ.options"
+            class="mario-btn p-5 text-left text-lg"
+            @click="answerTest(key)">
+            <span class="text-blue-500 mr-2">{{key}}.</span>{{opt}}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 遊戲區 -->
+    <div v-if="phase==='game'" class="w-full h-full flex">
+
+      <!-- 功能卡 -->
+      <aside class="w-[280px] bg-gray-50 border-r-4 border-[#333] flex flex-col">
+        <div class="bg-dark text-white text-center font-black py-2">功能卡</div>
+        <div class="flex-1 overflow-y-auto p-3 space-y-3 scroll">
+          <div v-for="(card,idx) in teams[currentTeam].cards"
+            class="mario-btn p-3 text-left text-sm w-full"
+            :class="{'opacity-30':card.used}"
+            @click="useCard(card,idx)">
+            <div class="text-blue-700 font-black mb-1">🃏 {{card.name}}</div>
+            <div class="text-gray-600 font-bold leading-relaxed">{{card.desc}}</div>
+          </div>
+        </div>
+        <div class="p-3 border-t-4 border-[#333]">
+          <button class="mario-btn bg-yellow w-full py-3"
+            :disabled="!taskVisible || teams[currentTeam].hintUsed"
+            @click="showHint">
+            🔍 臨床提示
+          </button>
+        </div>
+      </aside>
+
+      <!-- 題目區 -->
+      <section class="flex-1 bg-[#f9f7f2] flex items-center justify-center p-8">
+        <div v-if="!taskVisible" class="text-center pop">
+          <div class="text-[110px]">🎁</div>
+          <h3 class="text-2xl font-black mb-6">目前回合：{{teams[currentTeam].name}}</h3>
+          <button class="mario-btn bg-yellow px-12 py-6 text-3xl" @click="drawTask">
+            抽取任務卡
+          </button>
+        </div>
+
+        <div v-else class="mario-border bg-white p-8 max-w-2xl w-full max-h-[90%] overflow-y-auto scroll pop relative">
+          <div class="absolute -top-5 -right-5 bg-white border-4 border-[#333] rounded-full w-24 h-24 flex items-center justify-center text-3xl font-black"
+            :class="taskTimer<10?'text-red-500 animate-pulse':'text-blue-500'">
+            {{taskTimer}}s
+          </div>
+
+          <div class="mb-4">
+            <span class="bg-blue-600 text-white px-4 py-1 rounded-full text-sm font-black">
+              {{currentTask.type}}
+            </span>
+            <span v-if="currentTask.type!=='國考題'" class="bg-yellow px-3 py-1 rounded-full text-sm font-black ml-2">
+              管理者判分題
+            </span>
+          </div>
+
+          <h2 class="text-3xl font-black leading-relaxed mb-6">
+            {{currentTask.question}}
+          </h2>
+
+          <!-- 國考題選項 -->
+          <div v-if="currentTask.type==='國考題'" class="grid gap-4 mb-6">
+            <button v-for="(opt,key) in currentTask.options"
+              class="mario-btn p-5 text-left text-lg"
+              @click="submitTask(key)">
+              <span class="text-blue-500 mr-2">{{key}}.</span>{{opt}}
+            </button>
+          </div>
+
+          <!-- v121 重點：實戰題、知識題、迷思題直接呈現正確/錯誤 -->
+          <div v-else class="bg-gray-50 border-4 border-dashed border-gray-300 rounded-3xl p-6 mb-6 text-center">
+            <p class="text-gray-500 font-black mb-5">
+              請由主持教師／管理員判定任務完成結果
+            </p>
+            <div class="flex justify-center gap-5">
+              <button class="mario-btn bg-green text-white px-10 py-5 text-2xl"
+                @click="submitTask(true)">
+                ✅ 正確／成功
+              </button>
+              <button class="mario-btn bg-red text-white px-10 py-5 text-2xl"
+                @click="submitTask(false)">
+                ❌ 錯誤／失敗
+              </button>
+            </div>
+          </div>
+
+          <button class="text-sm font-black text-gray-400 underline" @click="showAnalysis=!showAnalysis">
+            {{showAnalysis?'收合解析':'展開解析 / 評分重點'}}
+          </button>
+
+          <div v-if="showAnalysis" class="mt-4 bg-blue-50 border-2 border-blue-100 rounded-2xl p-4 font-bold text-gray-600 leading-relaxed">
+            💡 {{currentTask.analysis}}
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 結果 -->
+    <div v-if="phase==='result'" class="w-full h-full flex flex-col items-center justify-center p-8">
+      <h2 class="text-5xl font-black mb-10">臨床實戰成果報告</h2>
+      <div class="mario-border p-8 bg-white w-full max-w-3xl">
+        <canvas id="resultChart"></canvas>
+      </div>
+      <button class="mario-btn bg-blue text-white px-12 py-5 text-2xl mt-10" @click="location.reload()">
+        重新開始
+      </button>
+    </div>
+  </main>
+
+  <!-- Modal -->
+  <div v-if="modal.show" class="fixed inset-0 bg-black/70 z-[100] flex items-center justify-center p-5">
+    <div class="bg-white mario-border p-10 max-w-md w-full text-center pop">
+
+      <div v-if="modal.type==='answer'">
+        <h3 class="text-5xl font-black mb-6" :class="modal.success?'text-green-500':'text-red-500'">
+          {{modal.success?'✅ 答對了！':'❌ 答錯了'}}
+        </h3>
+        <p class="text-xl font-bold text-gray-600 mb-8">{{modal.message}}</p>
+        <button class="mario-btn bg-dark text-white w-full py-5 text-xl" @click="rollDice">
+          擲骰結算
+        </button>
+      </div>
+
+      <div v-if="modal.type==='dice'">
+        <h3 class="text-3xl font-black mb-4">分數結算</h3>
+        <div class="text-[110px] mb-4">{{diceIcon}}</div>
+        <p class="text-4xl font-black mb-6" :class="modal.success?'text-green-500':'text-red-500'">
+          {{modal.success?'+':'-'}} {{dicePoint}} ml
+        </p>
+        <button class="mario-btn bg-dark text-white w-full py-5 text-xl" @click="closeDice">
+          確認並進入下一回合
+        </button>
+      </div>
+
+      <div v-if="modal.type==='card'">
+        <h3 class="text-3xl font-black text-blue-600 mb-4">{{modal.title}}</h3>
+        <p class="font-bold text-gray-600 leading-relaxed mb-6 whitespace-pre-line">{{modal.message}}</p>
+        <button class="mario-btn bg-dark text-white w-full py-5 text-xl" @click="modal.show=false">
+          確認
+        </button>
+      </div>
+
+    </div>
+  </div>
+
+</div>
+
+<script>
+new Vue({
+  el:'#app',
+  data:{
+    phase:'setup',
+    role:null,
+    roleChosen:false,
+
+    defaultNames:['聲東擊西隊','喉來居上隊','搶救聲命隊'],
+    teams:[],
+    currentTeam:0,
+
+    gameTimer:2400,
+    testTimer:600,
+    timer:null,
+    testTimerInterval:null,
+
+    preScore:0,
+    postScore:0,
+    currentIdx:0,
+    testPool:[],
+    testAnswers:[],
+    testFinished:false,
+
+    taskVisible:false,
+    currentTask:null,
+    taskTimer:90,
+    taskInterval:null,
+    showAnalysis:false,
+
+    dicePoint:0,
+    diceIcon:'🎲',
+    lastSuccess:false,
+
+    cardEffect:null,
+
+    modal:{
+      show:false,
+      type:'',
+      success:false,
+      title:'',
+      message:''
+    },
+
+    examPool:[
+      {
+        type:'國考題',
+        year:'104',
+        question:'聲門閉合不全最可能造成哪一種嗓音表現？',
+        options:{A:'氣息聲與發聲費力',B:'吞嚥反射消失',C:'構音完全消失',D:'鼻音過重'},
+        answer:'A',
+        analysis:'聲門閉合不全會造成氣流漏出，常見氣息聲、MPT 縮短與發聲效率下降。'
+      },
+      {
+        type:'國考題',
+        year:'105',
+        question:'GRBAS 中的 R 代表何者？',
+        options:{A:'Roughness',B:'Resonance',C:'Rate',D:'Reflux'},
+        answer:'A',
+        analysis:'R 代表 roughness，用來描述粗糙聲。'
+      },
+      {
+        type:'國考題',
+        year:'106',
+        question:'下列何者最能反映嗓音對生活功能與情緒的影響？',
+        options:{A:'VHI',B:'S/Z ratio',C:'MPT',D:'F0'},
+        answer:'A',
+        analysis:'VHI 是主觀嗓音障礙量表，包含功能、生理與情緒面向。'
+      },
+      {
+        type:'國考題',
+        year:'107',
+        question:'下列何者為唯一主要外展聲帶的喉內肌？',
+        options:{A:'環杓後肌',B:'環杓側肌',C:'甲杓肌',D:'杓間肌'},
+        answer:'A',
+        analysis:'環杓後肌是主要聲帶外展肌。'
+      },
+      {
+        type:'國考題',
+        year:'108',
+        question:'Jitter 主要描述何種聲學特性？',
+        options:{A:'頻率微擾',B:'振幅微擾',C:'語速變化',D:'鼻音共鳴'},
+        answer:'A',
+        analysis:'Jitter 反映週期與頻率的微小不穩定。'
+      },
+      {
+        type:'國考題',
+        year:'109',
+        question:'Shimmer 主要描述何種聲學特性？',
+        options:{A:'振幅微擾',B:'頻率微擾',C:'音節長度',D:'語意理解'},
+        answer:'A',
+        analysis:'Shimmer 反映振幅微小變異。'
+      },
+      {
+        type:'國考題',
+        year:'110',
+        question:'S/Z ratio 過高最可能提示何種問題？',
+        options:{A:'聲門閉合效率不佳',B:'鼻咽閉鎖不全',C:'舌尖力量不足',D:'聽覺記憶差'},
+        answer:'A',
+        analysis:'有聲 /z/ 較依賴聲帶閉合，比例過高可能代表閉合效率不佳。'
+      },
+      {
+        type:'國考題',
+        year:'111',
+        question:'共鳴嗓音治療常強調何種感覺？',
+        options:{A:'口鼻前部震動',B:'喉部用力擠壓',C:'胸腔疼痛感',D:'憋氣後爆破'},
+        answer:'A',
+        analysis:'共鳴嗓音治療強調前置共鳴與低努力發聲。'
+      },
+      {
+        type:'國考題',
+        year:'112',
+        question:"Reinke's edema 最常見相關危險因子為何？",
+        options:{A:'長期吸菸',B:'短期禁聲',C:'高海拔居住',D:'牙齒排列'},
+        answer:'A',
+        analysis:"長期吸菸是 Reinke's edema 重要危險因子。"
+      },
+      {
+        type:'國考題',
+        year:'113',
+        question:'聲帶結節常見位置為何？',
+        options:{A:'聲帶前中三分之一交界',B:'會厭後方',C:'舌根底部',D:'鼻咽入口'},
+        answer:'A',
+        analysis:'聲帶結節常見於雙側聲帶前中三分之一交界處。'
+      }
+    ],
+
+    taskPool:[
+      {
+        type:'知識題',
+        question:'請說明 MPT 可用來觀察哪些嗓音功能？',
+        analysis:'可觀察呼吸支持、聲門閉合效率與發聲持續能力。'
+      },
+      {
+        type:'知識題',
+        question:'請說明 GRBAS 五個向度分別代表什麼？',
+        analysis:'G 整體嚴重度、R 粗糙聲、B 氣息聲、A 無力聲、S 緊張聲。'
+      },
+      {
+        type:'知識題',
+        question:'請說明 VHI 在臨床上可以補足哪些客觀評估不足？',
+        analysis:'VHI 可了解個案主觀感受、生活參與限制與情緒影響。'
+      },
+      {
+        type:'實戰題',
+        question:'個案聲音氣息聲明顯、MPT 只有 3 秒，請設計初步衛教重點。',
+        analysis:'可說明聲帶閉合效率、避免過度用聲、安排休息、補充水分，並建議耳鼻喉檢查與嗓音治療。'
+      },
+      {
+        type:'實戰題',
+        question:'個案抱怨上班講話後聲音越來越沙啞，請示範一個適合的嗓音保健建議。',
+        analysis:'可建議使用麥克風、降低背景噪音、分段休息、避免清喉嚨，並建立省力發聲方式。'
+      },
+      {
+        type:'實戰題',
+        question:'請示範如何向個案解釋「共鳴嗓音」的練習目標。',
+        analysis:'重點是讓聲音往前放、減少喉部擠壓，感覺口鼻前方輕微震動。'
+      },
+      {
+        type:'迷思題',
+        question:'聲音沙啞只要完全禁聲一週就一定會好，這個說法對嗎？',
+        analysis:'不一定。需依原因處理，完全禁聲不一定適合所有個案，仍需評估病因與用聲型態。'
+      },
+      {
+        type:'迷思題',
+        question:'嗓音治療只是在練大聲說話，這個說法對嗎？',
+        analysis:'不對。嗓音治療包含呼吸、聲帶閉合、共鳴、音量控制、用聲衛教與生活應用。'
+      },
+      {
+        type:'迷思題',
+        question:'只要聲音變大聲，就代表嗓音功能變好，這個說法對嗎？',
+        analysis:'不一定。音量變大可能伴隨用力擠壓，需同時看音質、效率與舒適度。'
+      }
+    ],
+
+    cardPool:[
+      {
+        id:1,
+        name:'老師救援卡',
+        desc:'可查看一次臨床提示，協助判斷題目方向。'
+      },
+      {
+        id:2,
+        name:'臨床互助卡',
+        desc:'指定一隊共同挑戰；成功雙方加分，失敗雙方扣分。'
+      },
+      {
+        id:3,
+        name:'雙重挑戰卡',
+        desc:'本題若成功，可額外再擲一次骰加分；失敗則正常扣分。'
+      },
+      {
+        id:4,
+        name:'轉介丟包卡',
+        desc:'指定對手承接本題；對手成功加分，失敗扣分。'
+      },
+      {
+        id:5,
+        name:'心理誤導卡',
+        desc:'給對手一個錯誤提示，增加其臨床判斷難度。'
+      },
+      {
+        id:6,
+        name:'口罩保護卡',
+        desc:'本回合啟動保護效果；若答題失敗，本組不扣分；若成功仍加分。'
+      },
+      {
+        id:7,
+        name:'風險倍增卡',
+        desc:'本題分數 ×2；但若答錯，扣分也 ×2。'
+      },
+      {
+        id:8,
+        name:'時間緊迫卡',
+        desc:'下一題答題時間由 90 秒縮短為 60 秒。'
+      }
+    ]
+  },
+
+  computed:{
+    currentQ(){
+      return this.testPool[this.currentIdx];
+    }
+  },
+
+  methods:{
+    chooseRole(role){
+      this.role=role;
+      this.roleChosen=true;
+    },
+
+    initGame(realCount){
+      this.teams=[];
+      for(let i=0;i<3;i++){
+        this.teams.push({
+          name:this.defaultNames[i],
+          hp:10,
+          maxHp:60,
+          isAI:i>=realCount,
+          hintUsed:false,
+          cards:this.shuffle(this.clone(this.cardPool)).slice(0,3)
+        });
+      }
+      this.phase='pretest';
+      this.startTest('pretest');
+    },
+
+    startTest(type){
+      this.phase=type;
+      this.currentIdx=0;
+      this.testAnswers=[];
+      this.testFinished=false;
+      this.testTimer=600;
+      this.testPool=this.shuffle(this.clone(this.examPool)).slice(0,10).map(q=>this.shuffleOptions(q));
+      clearInterval(this.testTimerInterval);
+      this.testTimerInterval=setInterval(()=>{
+        if(this.testTimer>0){
+          this.testTimer--;
+        }else{
+          this.finishTest();
+        }
+      },1000);
+    },
+
+    answerTest(key){
+      const q=this.currentQ;
+      this.testAnswers.push(key===q.answer);
+      if(this.currentIdx<this.testPool.length-1){
+        this.currentIdx++;
+      }else{
+        this.finishTest();
+      }
+    },
+
+    finishTest(){
+      clearInterval(this.testTimerInterval);
+      const score=Math.round(this.testAnswers.filter(Boolean).length/this.testPool.length*100);
+      if(this.phase==='pretest') this.preScore=score;
+      if(this.phase==='posttest') this.postScore=score;
+      this.testFinished=true;
+    },
+
+    confirmTest(){
+      if(this.phase==='pretest'){
+        this.phase='game';
+        this.startGameTimer();
+      }else{
+        this.phase='result';
+        this.$nextTick(this.drawChart);
+      }
+    },
+
+    startGameTimer(){
+      clearInterval(this.timer);
+      this.gameTimer=2400;
+      this.timer=setInterval(()=>{
+        if(this.gameTimer>0){
+          this.gameTimer--;
+        }else{
+          this.finishGame();
+        }
+      },1000);
+    },
+
+    drawTask(){
+      this.showAnalysis=false;
+      this.taskVisible=true;
+      const weighted=[
+        ...this.clone(this.taskPool),
+        ...this.clone(this.taskPool),
+        ...this.clone(this.examPool)
+      ];
+      this.currentTask=this.shuffle(weighted)[0];
+      if(this.currentTask.type==='國考題'){
+        this.currentTask=this.shuffleOptions(this.currentTask);
+      }
+      this.taskTimer=this.cardEffect===8?60:90;
+      this.cardEffect=null;
+      clearInterval(this.taskInterval);
+      this.taskInterval=setInterval(()=>{
+        if(this.taskTimer>0){
+          this.taskTimer--;
+        }else{
+          this.submitTask(false);
+        }
+      },1000);
+
+      if(this.teams[this.currentTeam].isAI){
+        setTimeout(()=>{
+          if(this.taskVisible){
+            if(this.currentTask.type==='國考題'){
+              const ans=Math.random()>.35?this.currentTask.answer:'B';
+              this.submitTask(ans);
+            }else{
+              this.submitTask(Math.random()>.35);
+            }
+          }
+        },2500);
+      }
+    },
+
+    submitTask(ans){
+      clearInterval(this.taskInterval);
+      let success=false;
+
+      if(this.currentTask.type==='國考題'){
+        success=ans===this.currentTask.answer;
+      }else{
+        success=!!ans;
+      }
+
+      this.lastSuccess=success;
+      this.modal={
+        show:true,
+        type:'answer',
+        success,
+        title:'',
+        message:success?'臨床判斷正確，準備擲骰加分。':'臨床判斷有誤，準備擲骰扣分。'
+      };
+    },
+
+    rollDice(){
+      let point=Math.floor(Math.random()*6)+1;
+
+      if(this.cardEffect===7) point*=2;
+      if(this.cardEffect===6 && !this.lastSuccess) point=0;
+
+      this.dicePoint=point;
+      this.diceIcon=['⚀','⚁','⚂','⚃','⚄','⚅'][Math.min(5,point-1)] || '🎲';
+
+      if(this.lastSuccess){
+        this.teams[this.currentTeam].hp=Math.min(this.teams[this.currentTeam].maxHp,this.teams[this.currentTeam].hp+point);
+      }else{
+        this.teams[this.currentTeam].hp=Math.max(0,this.teams[this.currentTeam].hp-point);
+      }
+
+      this.modal.type='dice';
+    },
+
+    closeDice(){
+      this.modal.show=false;
+
+      if(this.teams[this.currentTeam].hp>=60){
+        this.finishGame();
+        return;
+      }
+
+      this.taskVisible=false;
+      this.showAnalysis=false;
+      this.teams[this.currentTeam].hintUsed=false;
+      this.currentTeam=(this.currentTeam+1)%3;
+
+      let safety=0;
+      while(this.teams[this.currentTeam].hp<=0 && safety<3){
+        this.currentTeam=(this.currentTeam+1)%3;
+        safety++;
+      }
+
+      if(this.teams[this.currentTeam].isAI){
+        setTimeout(()=>this.drawTask(),1000);
+      }
+    },
+
+    finishGame(){
+      clearInterval(this.timer);
+      clearInterval(this.taskInterval);
+      this.taskVisible=false;
+      this.startTest('posttest');
+    },
+
+    useCard(card,idx){
+      if(card.used) return;
+      card.used=true;
+      this.cardEffect=card.id;
+
+      if(card.id===1){
+        this.showHint();
+        return;
+      }
+
+      this.modal={
+        show:true,
+        type:'card',
+        title:'功能卡發動：'+card.name,
+        message:card.desc
+      };
+    },
+
+    showHint(){
+      if(!this.currentTask && !this.taskVisible) return;
+      this.teams[this.currentTeam].hintUsed=true;
+      this.modal={
+        show:true,
+        type:'card',
+        title:'臨床提示',
+        message:this.currentTask ? this.currentTask.analysis : '請根據臨床線索進行判斷。'
+      };
+    },
+
+    shuffleOptions(q){
+      q=this.clone(q);
+      if(!q.options) return q;
+      const correctText=q.options[q.answer];
+      const values=this.shuffle(Object.values(q.options));
+      const letters=['A','B','C','D'];
+      const newOptions={};
+      values.forEach((v,i)=>{
+        newOptions[letters[i]]=v;
+        if(v===correctText) q.answer=letters[i];
+      });
+      q.options=newOptions;
+      return q;
+    },
+
+    drawChart(){
+      const ctx=document.getElementById('resultChart').getContext('2d');
+      new Chart(ctx,{
+        type:'bar',
+        data:{
+          labels:['前測','後測'],
+          datasets:[{
+            label:'得分',
+            data:[this.preScore,this.postScore],
+            backgroundColor:['#a3b1c6','#e0a9a5']
+          }]
+        },
+        options:{
+          scales:{
+            y:{beginAtZero:true,max:100}
+          },
+          plugins:{
+            legend:{display:false}
+          }
+        }
+      });
+    },
+
+    getTeamColor(idx){
+      return ['#a3b1c6','#e0a9a5','#b2c2a3'][idx];
+    },
+
+    formatTime(sec){
+      const m=Math.floor(sec/60).toString().padStart(2,'0');
+      const s=(sec%60).toString().padStart(2,'0');
+      return `${m}:${s}`;
+    },
+
+    shuffle(arr){
+      for(let i=arr.length-1;i>0;i--){
+        const j=Math.floor(Math.random()*(i+1));
+        [arr[i],arr[j]]=[arr[j],arr[i]];
+      }
+      return arr;
+    },
+
+    clone(obj){
+      return JSON.parse(JSON.stringify(obj));
+    }
+  }
+});
+</script>
+</body>
+</html>
